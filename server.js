@@ -84,37 +84,59 @@ function downloadFile(url, destPath) {
 
 // Download tweet video via twitsave
 async function downloadViaTwitsave(tweetUrl, outputPath) {
-  console.log('Trying twitsave for:', tweetUrl);
-  const cleanUrl = tweetUrl.split('?')[0]; // strip tracking params
+  const cleanUrl = tweetUrl.split('?')[0];
+  console.log('Fetching twitsave for:', cleanUrl);
+
   const apiUrl = `https://twitsave.com/info?url=${encodeURIComponent(cleanUrl)}`;
   const html = await fetchText(apiUrl);
 
-  // Extract all .mp4 URLs from the response
-  const mp4Regex = /https:\/\/video\.twimg\.com\/[^"'\s<>]+\.mp4[^"'\s<>]*/g;
-  const matches = [...new Set(html.match(mp4Regex) || [])];
+  console.log('twitsave response length:', html.length);
+  console.log('twitsave snippet:', html.substring(0, 300));
+
+  // Try multiple extraction patterns
+  const videoUrls = new Set();
+
+  // Pattern 1: video.twimg.com mp4 links
+  const p1 = /https:\/\/video\.twimg\.com\/[^"'\s<>]+\.mp4[^"'\s<>]*/g;
+  (html.match(p1) || []).forEach(u => videoUrls.add(u));
+
+  // Pattern 2: href with mp4
+  const p2 = /href=["'](https?:\/\/[^"']+\.mp4[^"']*)/g;
+  let m;
+  while ((m = p2.exec(html)) !== null) videoUrls.add(m[1]);
+
+  // Pattern 3: data-url attribute
+  const p3 = /data-url=["'](https?:\/\/[^"']+)/g;
+  while ((m = p3.exec(html)) !== null) videoUrls.add(m[1]);
+
+  // Pattern 4: any twimg.com video link
+  const p4 = /https:\/\/video\.twimg\.com\/[^\s"'<>]+/g;
+  (html.match(p4) || []).forEach(u => videoUrls.add(u.split('"')[0].split("'")[0]));
+
+  // Pattern 5: downloadUrl or download_url in JSON
+  const p5 = /"(?:downloadUrl|download_url|url)"\s*:\s*"(https?:\/\/[^"]+\.mp4[^"]*)"/g;
+  while ((m = p5.exec(html)) !== null) videoUrls.add(m[1].replace(/\\u0026/g, '&'));
+
+  const matches = [...videoUrls].filter(u => u.includes('mp4') || u.includes('twimg'));
+  console.log('Found video URLs:', matches.length, matches.map(u => u.substring(0, 60)));
 
   if (!matches.length) {
-    // Try alternate pattern
-    const altRegex = /href="(https:\/\/[^"]+\.mp4[^"]*)"/g;
-    let m;
-    while ((m = altRegex.exec(html)) !== null) matches.push(m[1]);
+    console.log('Full twitsave HTML for debugging:', html.substring(0, 2000));
+    throw new Error('No video found via twitsave. The tweet may not contain a video, or may be private.');
   }
 
-  if (!matches.length) throw new Error('No video found via twitsave. The tweet may not contain a video, or may be private.');
-
-  console.log(`Found ${matches.length} video URLs, downloading best quality...`);
-  // Pick highest quality — usually the one with highest resolution in URL
+  // Pick highest quality
   const best = matches.sort((a, b) => {
-    const resA = parseInt(a.match(/(\d+)x(\d+)/)?.[1] || '0');
-    const resB = parseInt(b.match(/(\d+)x(\d+)/)?.[1] || '0');
-    return resB - resA;
+    const getRes = u => parseInt(u.match(/(\d{3,4})x(\d{3,4})/)?.[1] || '0');
+    return getRes(b) - getRes(a);
   })[0];
 
-  console.log('Downloading:', best.substring(0, 80));
+  console.log('Downloading best:', best.substring(0, 100));
   await downloadFile(best, outputPath);
-  if (!fs.existsSync(outputPath) || fs.statSync(outputPath).size < 1000) {
-    throw new Error('Downloaded file is empty or too small');
-  }
+
+  const size = fs.existsSync(outputPath) ? fs.statSync(outputPath).size : 0;
+  console.log('Downloaded file size:', size, 'bytes');
+  if (size < 10000) throw new Error(`Downloaded file too small (${size} bytes). Video may be unavailable.`);
 }
 
 // --- API: Generate captions ---
