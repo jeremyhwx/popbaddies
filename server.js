@@ -2,127 +2,207 @@ const express = require('express');
 const { execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const https = require('https');
+const http = require('http');
 const Groq = require('groq-sdk');
 
 const app = express();
 app.use(express.json());
 app.use(express.static('public'));
 
-const GROQ_API_KEY = process.env.GROQ_API_KEY;
-const groq = new Groq({ apiKey: GROQ_API_KEY });
+const UPLOADS_DIR = path.join(__dirname, 'uploads');
+const OUTPUTS_DIR = path.join(__dirname, 'outputs');
+[UPLOADS_DIR, OUTPUTS_DIR].forEach(d => { if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true }); });
 
-const TMP_DIR = path.join(__dirname, 'tmp');
-if (!fs.existsSync(TMP_DIR)) fs.mkdirSync(TMP_DIR);
+const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
 
-function ensureYtDlp() {
-  try {
-    execSync('yt-dlp --version', { stdio: 'pipe' });
-    console.log('yt-dlp ready');
-  } catch {
-    try {
-      execSync('pip install yt-dlp --break-system-packages -q', { stdio: 'pipe' });
-      console.log('yt-dlp installed');
-    } catch(e) { console.error('yt-dlp install failed:', e.message); }
+function ensureDeps() {
+  try { execSync('ffmpeg -version', { stdio: 'pipe' }); console.log('ffmpeg ready'); }
+  catch { try { execSync('apt-get install -y ffmpeg', { stdio: 'pipe' }); } catch(e) { console.error('ffmpeg failed'); } }
+  try { execSync('yt-dlp --version', { stdio: 'pipe' }); console.log('yt-dlp ready'); }
+  catch { try { execSync('pip install yt-dlp --break-system-packages -q', { stdio: 'pipe' }); console.log('yt-dlp installed'); } catch(e) { console.error('yt-dlp failed'); } }
+}
+ensureDeps();
+
+setInterval(() => {
+  [UPLOADS_DIR, OUTPUTS_DIR].forEach(dir => {
+    try { fs.readdirSync(dir).forEach(f => {
+      const fp = path.join(dir, f);
+      if (Date.now() - fs.statSync(fp).mtimeMs > 7200000) fs.unlinkSync(fp);
+    }); } catch {}
+  });
+}, 3600000);
+
+// Fetch a URL and return body as string
+function fetchText(url) {
+  return new Promise((resolve, reject) => {
+    const mod = url.startsWith('https') ? https : http;
+    const req = mod.get(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
+      }
+    }, res => {
+      if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
+        return resolve(fetchText(res.headers.location));
+      }
+      let data = '';
+      res.on('data', chunk => data += chunk);
+      res.on('end', () => resolve(data));
+    });
+    req.on('error', reject);
+    req.setTimeout(20000, () => { req.destroy(); reject(new Error('Timeout fetching ' + url)); });
+  });
+}
+
+// Download binary file from URL to disk
+function downloadFile(url, destPath) {
+  return new Promise((resolve, reject) => {
+    const mod = url.startsWith('https') ? https : http;
+    const file = fs.createWriteStream(destPath);
+    const req = mod.get(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
+        'Referer': 'https://twitsave.com/',
+        'Accept': '*/*',
+      }
+    }, res => {
+      if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
+        file.close();
+        fs.unlink(destPath, () => {});
+        return resolve(downloadFile(res.headers.location, destPath));
+      }
+      res.pipe(file);
+      file.on('finish', () => { file.close(); resolve(); });
+      file.on('error', err => { fs.unlink(destPath, () => {}); reject(err); });
+    });
+    req.on('error', err => { fs.unlink(destPath, () => {}); reject(err); });
+    req.setTimeout(60000, () => { req.destroy(); reject(new Error('Download timeout')); });
+  });
+}
+
+// Download tweet video via twitsave
+async function downloadViaTwitsave(tweetUrl, outputPath) {
+  console.log('Trying twitsave for:', tweetUrl);
+  const cleanUrl = tweetUrl.split('?')[0]; // strip tracking params
+  const apiUrl = `https://twitsave.com/info?url=${encodeURIComponent(cleanUrl)}`;
+  const html = await fetchText(apiUrl);
+
+  // Extract all .mp4 URLs from the response
+  const mp4Regex = /https:\/\/video\.twimg\.com\/[^"'\s<>]+\.mp4[^"'\s<>]*/g;
+  const matches = [...new Set(html.match(mp4Regex) || [])];
+
+  if (!matches.length) {
+    // Try alternate pattern
+    const altRegex = /href="(https:\/\/[^"]+\.mp4[^"]*)"/g;
+    let m;
+    while ((m = altRegex.exec(html)) !== null) matches.push(m[1]);
+  }
+
+  if (!matches.length) throw new Error('No video found via twitsave. The tweet may not contain a video, or may be private.');
+
+  console.log(`Found ${matches.length} video URLs, downloading best quality...`);
+  // Pick highest quality — usually the one with highest resolution in URL
+  const best = matches.sort((a, b) => {
+    const resA = parseInt(a.match(/(\d+)x(\d+)/)?.[1] || '0');
+    const resB = parseInt(b.match(/(\d+)x(\d+)/)?.[1] || '0');
+    return resB - resA;
+  })[0];
+
+  console.log('Downloading:', best.substring(0, 80));
+  await downloadFile(best, outputPath);
+  if (!fs.existsSync(outputPath) || fs.statSync(outputPath).size < 1000) {
+    throw new Error('Downloaded file is empty or too small');
   }
 }
 
-ensureYtDlp();
-
-setInterval(() => {
-  try {
-    const files = fs.readdirSync(TMP_DIR);
-    files.forEach(f => {
-      const fp = path.join(TMP_DIR, f);
-      if (Date.now() - fs.statSync(fp).mtimeMs > 3600000) fs.unlinkSync(fp);
-    });
-  } catch(e) {}
-}, 3600000);
-
-// Generate ragebait captions via Groq
+// --- API: Generate captions ---
 app.post('/api/captions', async (req, res) => {
-  const { tweetText } = req.body;
-  if (!GROQ_API_KEY) return res.status(500).json({ error: 'No Groq API key configured' });
+  const { context } = req.body;
   try {
     const completion = await groq.chat.completions.create({
-      messages: [{
-        role: 'user',
-        content: `You are a viral TikTok content creator for @popbaddies, a pop culture account with 1M likes known for ragebait captions that make people argue in comments.
-
-Tweet/post context: "${tweetText || 'Celebrity video'}"
-
-Generate 5 short punchy ragebait TikTok overlay captions. Rules:
-- Max 12 words each
-- Provocative and opinionated — make people want to argue
-- Mix defending the celeb, controversial comparisons, unpopular opinions
-- 1 emoji max per caption
-- Think Grammy snubs, cultural impact, who deserves more credit
-- No hashtags
-
-Return ONLY a JSON array of 5 strings, nothing else:
-["caption 1", "caption 2", "caption 3", "caption 4", "caption 5"]`
-      }],
       model: 'llama-3.3-70b-versatile',
-      temperature: 0.9,
+      messages: [
+        {
+          role: 'system',
+          content: `You run @popbaddies, a viral TikTok pop culture drama account with 1M likes. You specialise in short ragebait captions (max 10 words) that spark massive debate. Your audience loves drama about music artists especially black artists like Nicki Minaj, Cardi B, Beyonce, SZA, Doja Cat, Rihanna, Megan Thee Stallion etc. Captions are punchy, opinionated, deliberately controversial. Examples: "Nicki Minaj deserves the Super Bowl, not Kendrick", "Beyoncé has never made a bad album. Name one.", "Cardi B outsold everyone and y'all stay quiet". Generate exactly 5 ragebait captions. Return ONLY a JSON array of 5 strings, nothing else.`
+        },
+        { role: 'user', content: `Generate 5 ragebait captions for: ${context || 'celebrity pop culture video'}` }
+      ],
       max_tokens: 300,
+      temperature: 0.9,
     });
     const raw = completion.choices[0].message.content.trim();
-    const match = raw.match(/\[[\s\S]*\]/);
-    if (!match) throw new Error('Parse error');
-    res.json({ captions: JSON.parse(match[0]) });
-  } catch(e) {
-    res.status(500).json({ error: 'Caption generation failed: ' + e.message });
+    let captions;
+    try { captions = JSON.parse(raw.match(/\[[\s\S]*\]/)[0]); }
+    catch { captions = raw.split('\n').filter(l => l.trim().length > 3).slice(0, 5).map(l => l.replace(/^[\d\.\-\*\"]+\s*/, '').replace(/["]/g, '')); }
+    res.json({ captions });
+  } catch(err) {
+    res.status(500).json({ error: 'Caption generation failed: ' + err.message });
   }
 });
 
-// Download video from URL
-app.post('/api/download', (req, res) => {
-  const { url } = req.body;
-  if (!url) return res.status(400).json({ error: 'No URL provided' });
-  const id = Date.now().toString();
-  const outputPath = path.join(TMP_DIR, `${id}_raw.mp4`);
-  try {
-    execSync(
-      `yt-dlp -f "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best" --merge-output-format mp4 -o "${outputPath}" "${url}"`,
-      { timeout: 60000, stdio: 'pipe' }
-    );
-    if (!fs.existsSync(outputPath)) throw new Error('File not created');
-    res.json({ id });
-  } catch(e) {
-    res.status(500).json({ error: 'Download failed. Make sure the URL is a public Twitter/Instagram post.' });
-  }
-});
-
-// Process video - add caption overlay + crop to 9:16
+// --- API: Download + process video ---
 app.post('/api/process', (req, res) => {
-  const { id, caption, position } = req.body;
-  if (!id || !caption) return res.status(400).json({ error: 'Missing id or caption' });
-  const inputPath = path.join(TMP_DIR, `${id}_raw.mp4`);
-  const outputPath = path.join(TMP_DIR, `${id}_final.mp4`);
-  if (!fs.existsSync(inputPath)) return res.status(404).json({ error: 'Video not found' });
+  const { url, caption, position, context } = req.body;
+  if (!url || !caption) return res.status(400).json({ error: 'URL and caption required' });
 
-  try {
-    const escaped = caption
-      .replace(/\\/g, '\\\\')
-      .replace(/'/g, '\u2019')
-      .replace(/:/g, '\\:')
-      .replace(/\[/g, '\\[')
-      .replace(/\]/g, '\\]');
+  const id = Date.now().toString();
+  const rawPath = path.join(UPLOADS_DIR, `${id}_raw.mp4`);
+  const outPath = path.join(OUTPUTS_DIR, `${id}_final.mp4`);
+  const statusPath = path.join(OUTPUTS_DIR, `${id}_status.json`);
 
-    const yPos = position === 'bottom' ? 'h-th-80' : '60';
+  fs.writeFileSync(statusPath, JSON.stringify({ status: 'processing' }));
+  res.json({ id });
 
-    const cmd = `ffmpeg -i "${inputPath}" -vf "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,drawtext=text='${escaped}':fontsize=70:fontcolor=white:bordercolor=black:borderw=6:x=(w-tw)/2:y=${yPos}:font=Arial:line_spacing=8" -c:a copy -y "${outputPath}"`;
+  (async () => {
+    try {
+      // Download
+      await downloadViaTwitsave(url, rawPath);
+      console.log(`[${id}] Download complete, adding overlay...`);
 
-    execSync(cmd, { timeout: 120000, stdio: 'pipe' });
-    if (!fs.existsSync(outputPath)) throw new Error('Output not created');
-    res.json({ id });
-  } catch(e) {
-    res.status(500).json({ error: 'Processing failed: ' + e.message });
-  }
+      // Build caption overlay
+      const yPos = position === 'bottom' ? 'h*0.80' : 'h*0.07';
+      const safe = caption.replace(/'/g, '\u2019').replace(/\\/g, '/').replace(/:/g, ' ').replace(/"/g, '\\"');
+      const words = safe.split(' ');
+      let line1 = safe, line2 = '';
+      if (words.length > 5) {
+        const mid = Math.ceil(words.length / 2);
+        line1 = words.slice(0, mid).join(' ');
+        line2 = words.slice(mid).join(' ');
+      }
+
+      const dt = (text, y) => `drawtext=text='${text}':fontsize=68:fontcolor=white:font=Arial:fontweight=bold:x=(w-text_w)/2:y=${y}:shadowcolor=black:shadowx=3:shadowy=3:box=1:boxcolor=black@0.5:boxborderw=16`;
+      const textFilter = line2 ? `${dt(line1, yPos)},${dt(line2, yPos + '+85')}` : dt(line1, yPos);
+
+      execSync(
+        `ffmpeg -i "${rawPath}" -vf "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,${textFilter}" -c:v libx264 -preset fast -crf 23 -c:a aac -b:a 128k -movflags +faststart "${outPath}" -y`,
+        { timeout: 180000, stdio: 'pipe' }
+      );
+
+      try { fs.unlinkSync(rawPath); } catch {}
+      if (!fs.existsSync(outPath)) throw new Error('FFmpeg output not created');
+      fs.writeFileSync(statusPath, JSON.stringify({ status: 'done' }));
+      console.log(`[${id}] Done!`);
+    } catch(err) {
+      console.error(`[${id}] Error:`, err.message);
+      try { fs.unlinkSync(rawPath); } catch {}
+      fs.writeFileSync(statusPath, JSON.stringify({ status: 'error', error: err.message }));
+    }
+  })();
 });
 
-// Serve final video for download
+// --- API: Poll status ---
+app.get('/api/status/:id', (req, res) => {
+  const statusPath = path.join(OUTPUTS_DIR, `${req.params.id}_status.json`);
+  if (!fs.existsSync(statusPath)) return res.json({ status: 'processing' });
+  res.json(JSON.parse(fs.readFileSync(statusPath, 'utf8')));
+});
+
+// --- API: Download final video ---
 app.get('/api/video/:id', (req, res) => {
-  const fp = path.join(TMP_DIR, `${req.params.id}_final.mp4`);
+  const fp = path.join(OUTPUTS_DIR, `${req.params.id}_final.mp4`);
   if (!fs.existsSync(fp)) return res.status(404).json({ error: 'Video not found' });
   res.download(fp, 'popbaddies.mp4');
 });
