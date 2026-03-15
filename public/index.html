@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>PopBaddies Studio</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=Space+Mono:wght@700&display=swap" rel="stylesheet">
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+:root { --pink: #ff2d78; --purple: #7c3aed; --dark: #0d0d0d; --card: #1a1a1a; --border: #2a2a2a; --text: #ffffff; --muted: #888; }
+body { font-family: 'Space Grotesk', sans-serif; background: var(--dark); color: var(--text); min-height: 100vh; }
+.header { background: #0d0020; padding: 24px 20px 20px; border-bottom: 1px solid var(--border); text-align: center; }
+.logo { font-family: 'Space Mono', monospace; font-size: 26px; font-weight: 700; background: linear-gradient(135deg, var(--pink), var(--purple)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; }
+.tagline { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.main { padding: 18px; max-width: 480px; margin: 0 auto; padding-bottom: 40px; }
+.step { background: var(--card); border-radius: 18px; padding: 18px; margin-bottom: 12px; border: 1px solid var(--border); }
+.step.active { border-color: var(--pink); }
+.step.done { border-color: #2a4a2a; opacity: 0.7; }
+.step-header { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+.step-num { width: 28px; height: 28px; border-radius: 50%; background: var(--border); color: var(--muted); font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.step.active .step-num { background: var(--pink); color: white; }
+.step.done .step-num { background: #2d6a2d; color: white; }
+.step-title { font-size: 15px; font-weight: 700; }
+.lbl { display: block; font-size: 11px; font-weight: 500; color: var(--muted); margin-bottom: 5px; text-transform: uppercase; letter-spacing: 0.5px; }
+input, textarea { width: 100%; font-family: 'Space Grotesk', sans-serif; font-size: 15px; padding: 12px 13px; border: 1px solid var(--border); border-radius: 11px; color: var(--text); background: #111; outline: none; resize: none; margin-bottom: 10px; }
+input:focus, textarea:focus { border-color: var(--pink); }
+textarea { height: 72px; }
+.btn { width: 100%; font-family: 'Space Grotesk', sans-serif; font-size: 15px; font-weight: 700; padding: 14px; border: none; border-radius: 13px; cursor: pointer; }
+.btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.btn-pink { background: linear-gradient(135deg, var(--pink), var(--purple)); color: white; }
+.btn-green { background: #1a4a1a; color: #4CAF50; border: 1px solid #2d6a2d; font-size: 17px; margin-top: 10px; }
+.btn-ghost { background: transparent; color: var(--muted); border: 1px solid var(--border); margin-top: 8px; }
+.caption-chip { width: 100%; background: #111; border: 1px solid var(--border); border-radius: 11px; padding: 12px 13px; font-size: 13px; color: var(--text); cursor: pointer; text-align: left; font-family: 'Space Grotesk', sans-serif; line-height: 1.4; margin-bottom: 7px; display: block; }
+.caption-chip:hover, .caption-chip.sel { border-color: var(--pink); background: #1f0a14; }
+.chip-label { font-size: 10px; color: var(--pink); font-weight: 700; display: block; margin-bottom: 3px; text-transform: uppercase; letter-spacing: 0.5px; }
+.pos-row { display: flex; gap: 7px; margin-bottom: 12px; }
+.pos-btn { flex: 1; padding: 9px; background: #111; border: 1px solid var(--border); border-radius: 9px; color: var(--muted); font-family: 'Space Grotesk', sans-serif; font-size: 12px; font-weight: 600; cursor: pointer; }
+.pos-btn.sel { background: #1f0a14; border-color: var(--pink); color: var(--pink); }
+.status { background: #111; border-radius: 10px; padding: 12px 14px; font-size: 13px; color: var(--muted); margin-top: 10px; border: 1px solid var(--border); display: none; line-height: 1.5; }
+.status.show { display: block; }
+.status.err { border-color: #7a1a1a; color: #ff6b6b; }
+.status.ok { border-color: #1a4a1a; color: #4CAF50; }
+.spinner { display: inline-block; width: 13px; height: 13px; border: 2px solid var(--border); border-top-color: var(--pink); border-radius: 50%; animation: spin 0.7s linear infinite; margin-right: 7px; vertical-align: middle; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.divider { height: 1px; background: var(--border); margin: 10px 0 12px; }
+.ready-info { font-size: 13px; color: var(--muted); line-height: 1.6; margin-bottom: 4px; }
+</style>
+</head>
+<body>
+<div class="header">
+  <div class="logo">@popbaddies</div>
+  <div class="tagline">Content Studio — paste URL, get viral video</div>
+</div>
+<div class="main">
+
+  <!-- STEP 1 -->
+  <div class="step active" id="s1">
+    <div class="step-header">
+      <div class="step-num" id="n1">1</div>
+      <div class="step-title">Paste the tweet or post URL</div>
+    </div>
+    <span class="lbl">URL</span>
+    <input type="url" id="urlInput" placeholder="https://x.com/..." />
+    <span class="lbl">What's it about? (helps AI write better captions)</span>
+    <textarea id="ctxInput" placeholder="e.g. Cardi B shutting down Coachella, crowd losing it..."></textarea>
+    <button class="btn btn-pink" id="btn1" onclick="step1()">Download Video + Generate Captions</button>
+    <div class="status" id="st1"></div>
+  </div>
+
+  <!-- STEP 2 -->
+  <div class="step" id="s2">
+    <div class="step-header">
+      <div class="step-num" id="n2">2</div>
+      <div class="step-title">Pick your ragebait caption</div>
+    </div>
+    <div id="chipsContainer"></div>
+    <div class="divider"></div>
+    <span class="lbl">Or write your own</span>
+    <input type="text" id="customCap" placeholder="Write your own caption..." oninput="onCustom()" />
+    <span class="lbl">Caption position</span>
+    <div class="pos-row">
+      <button class="pos-btn sel" id="pTop" onclick="setPos('top')">Top of video</button>
+      <button class="pos-btn" id="pBot" onclick="setPos('bottom')">Bottom of video</button>
+    </div>
+    <button class="btn btn-pink" id="btn2" onclick="step2()">Burn Caption Into Video</button>
+    <div class="status" id="st2"></div>
+  </div>
+
+  <!-- STEP 3 -->
+  <div class="step" id="s3">
+    <div class="step-header">
+      <div class="step-num" id="n3">3</div>
+      <div class="step-title">Your video is ready! 🎉</div>
+    </div>
+    <p class="ready-info">Caption burned in, formatted to 9:16 for TikTok. Download it, upload to TikTok, pick your audio and post!</p>
+    <button class="btn btn-green" onclick="dlVideo()">⬇ Download Video</button>
+    <button class="btn btn-ghost" onclick="resetAll()">Start over with a new video</button>
+  </div>
+
+</div>
+<script>
+let vid = null, selCap = null, pos = 'top';
+
+const $ = id => document.getElementById(id);
+
+function setStatus(id, msg, type) {
+  const el = $(id);
+  el.className = 'status show' + (type ? ' ' + type : '');
+  el.innerHTML = msg;
+}
+function clearSt(id) { $(id).className = 'status'; }
+
+function setPos(p) {
+  pos = p;
+  $('pTop').classList.toggle('sel', p === 'top');
+  $('pBot').classList.toggle('sel', p === 'bottom');
+}
+
+function pickChip(text, el) {
+  selCap = text;
+  $('customCap').value = '';
+  document.querySelectorAll('.caption-chip').forEach(c => c.classList.remove('sel'));
+  el.classList.add('sel');
+}
+
+function onCustom() {
+  const v = $('customCap').value;
+  if (v) { selCap = v; document.querySelectorAll('.caption-chip').forEach(c => c.classList.remove('sel')); }
+}
+
+function activateStep(n) {
+  ['s1','s2','s3'].forEach((id, i) => {
+    const el = $(id);
+    el.classList.remove('active', 'done');
+    if (i + 1 < n) el.classList.add('done');
+    else if (i + 1 === n) el.classList.add('active');
+  });
+}
+
+async function step1() {
+  const url = $('urlInput').value.trim();
+  const ctx = $('ctxInput').value.trim();
+  if (!url) { setStatus('st1', 'Please paste a URL', 'err'); return; }
+  $('btn1').disabled = true;
+  setStatus('st1', '<span class="spinner"></span> Downloading video and generating captions — this takes about 20 seconds...');
+
+  try {
+    const [dlRes, capRes] = await Promise.all([
+      fetch('/api/download', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ url }) }),
+      fetch('/api/captions', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ tweetText: ctx || url }) })
+    ]);
+    const dl = await dlRes.json();
+    const cap = await capRes.json();
+    if (!dlRes.ok) throw new Error(dl.error || 'Download failed');
+    vid = dl.id;
+
+    const chips = $('chipsContainer');
+    if (cap.captions && cap.captions.length) {
+      chips.innerHTML = cap.captions.map((c, i) =>
+        `<button class="caption-chip" onclick="pickChip(this.dataset.cap, this)" data-cap="${c.replace(/"/g,'&quot;')}">
+          <span class="chip-label">Option ${i+1}</span>${c}
+        </button>`
+      ).join('');
+    } else {
+      chips.innerHTML = '<p style="color:var(--muted);font-size:13px;margin-bottom:10px;">Write your own caption below.</p>';
+    }
+
+    clearSt('st1');
+    activateStep(2);
+  } catch(e) {
+    setStatus('st1', '❌ ' + e.message, 'err');
+    $('btn1').disabled = false;
+  }
+}
+
+async function step2() {
+  const cap = selCap || $('customCap').value.trim();
+  if (!cap) { setStatus('st2', 'Pick or write a caption first', 'err'); return; }
+  if (!vid) { setStatus('st2', 'No video loaded', 'err'); return; }
+  $('btn2').disabled = true;
+  setStatus('st2', '<span class="spinner"></span> Burning caption into video — almost there...');
+  try {
+    const res = await fetch('/api/process', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ id: vid, caption: cap, position: pos }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Processing failed');
+    clearSt('st2');
+    activateStep(3);
+  } catch(e) {
+    setStatus('st2', '❌ ' + e.message, 'err');
+    $('btn2').disabled = false;
+  }
+}
+
+function dlVideo() { window.location.href = `/api/video/${vid}`; }
+
+function resetAll() {
+  vid = null; selCap = null; pos = 'top';
+  $('urlInput').value = ''; $('ctxInput').value = ''; $('customCap').value = '';
+  $('chipsContainer').innerHTML = '';
+  $('btn1').disabled = false; $('btn2').disabled = false;
+  clearSt('st1'); clearSt('st2');
+  setPos('top');
+  activateStep(1);
+}
+</script>
+</body>
+</html>
